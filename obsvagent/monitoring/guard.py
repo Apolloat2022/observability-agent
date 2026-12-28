@@ -103,10 +103,12 @@ def check_cost_budget(cost_usd: float, limits: GuardLimits) -> GuardResult:
     return GuardResult(True)
 
 
-def check_enterprise_logic(spec: WorkflowSpec | None, node_path: list[str]) -> GuardResult:
+def check_enterprise_logic(
+    spec: WorkflowSpec | None, node_path: list[str], *, in_flight: bool = False
+) -> GuardResult:
     if spec is None:
         return GuardResult(True)
-    result = check_conformance(spec, node_path)
+    result = check_conformance(spec, node_path, in_flight=in_flight)
     if not result.ok:
         return GuardResult(
             False, Flag.ENTERPRISE_LOGIC_DEVIATION, "; ".join(result.violations)
@@ -125,6 +127,9 @@ class GuardContext:
     tracker: NodeCycleTracker
     limits: GuardLimits = field(default_factory=GuardLimits)
     spec: WorkflowSpec | None = None
+    # Set for one last evaluate() after the run ends, to also catch a run that
+    # stopped short of a terminal node.
+    run_complete: bool = False
 
 
 def evaluate(ctx: GuardContext, *, node: str, domain_state: dict) -> list[GuardResult]:
@@ -137,7 +142,7 @@ def evaluate(ctx: GuardContext, *, node: str, domain_state: dict) -> list[GuardR
         check_cycle(ctx.tracker, node, hashed, ctx.limits),
         check_wall_clock(ctx.started_at, ctx.limits),
         check_cost_budget(ctx.cost_usd, ctx.limits),
-        check_enterprise_logic(ctx.spec, ctx.node_path),
+        check_enterprise_logic(ctx.spec, ctx.node_path, in_flight=not ctx.run_complete),
     ]
     return [c for c in checks if not c.ok]
 

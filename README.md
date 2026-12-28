@@ -5,6 +5,7 @@ Shared observability, RAG-hallucination-checking, and compliance-audit layer for
 app imports instead of reinventing telemetry.
 
 - **Full architecture, use cases, current status, and remaining work:** [`docs/OVERVIEW.md`](docs/OVERVIEW.md) — read this first.
+- **What changed recently:** [`CHANGELOG.md`](CHANGELOG.md)
 - **Original design brief:** `../OBSERVABILITY_AGENT_BLUEPRINT.md`
 - **Build plan (all 8 phases now complete):** [`HANDOFF.md`](HANDOFF.md)
 - **Branch protection on `main`:** [`docs/BRANCH_PROTECTION.md`](docs/BRANCH_PROTECTION.md)
@@ -14,7 +15,7 @@ app imports instead of reinventing telemetry.
 ```bash
 # Python package (contracts + telemetry + checker + ledger + alerting + API)
 pip install -e ".[otel,checker,db,alerting,api,dev]"
-pytest -q                       # 130 tests: 105 offline + 25 live-Neon integration
+pytest -q                       # offline tests, plus live-Neon integration tests
 
 # Apply Neon migrations + provision least-privileged roles (needs DATABASE_URL in .env)
 python scripts/apply_migrations.py

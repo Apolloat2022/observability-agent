@@ -2,7 +2,7 @@
 
 What this is, how it's built, what's actually live right now, and what's
 still open. Written 2026-07-21, after all 8 build phases in `HANDOFF.md`
-landed. If this doc and the code ever disagree, trust the code — update
+landed; updated 2026-12-27 (see `../CHANGELOG.md`). If this doc and the code ever disagree, trust the code — update
 this file when that happens.
 
 ---
@@ -91,20 +91,20 @@ what the Checker, ledger, alerting, and UI all actually query.
 | `obsvagent/otel.py` | Every OTel/GenAI + `obsv.*` attribute key, as constants (never hand-typed) |
 | `obsvagent/cost.py` | `CostCalculator` over `pricing.yaml`, with effective-dated rate lookup |
 | `obsvagent/middleware.py` | ASGI middleware: binds `trace_id` via `contextvars`, honors W3C `traceparent`, emits one event per request |
-| `obsvagent/sink.py` | `RingBufferSink` (→ Tempo), `FanOutSink` (composes multiple sinks), `run_drain_loop` |
-| `obsvagent/gateway.py` | `LLMGateway` — provider-agnostic (Anthropic/Gemini/DeepSeek) usage/cost extraction; caller supplies the actual model call |
+| `obsvagent/sink.py` | `RingBufferSink` (→ Tempo), `FanOutSink` (composes multiple sinks), `run_drain_loop` (survives failed writes) |
+| `obsvagent/gateway.py` | `LLMGateway` — provider-agnostic (Anthropic/Gemini/DeepSeek) usage/cost extraction; caller supplies the actual model call; an unpriced model is logged at cost 0, never raised |
 | `obsvagent/graph.py` | `traced_node` decorator — LangGraph node instrumentation, domain-state hashing for cycle detection |
-| `obsvagent/checker/` | `tier1.py` (lexical grounding), `judge.py` (Tier-2 LLM judge, pinned to `claude-haiku-4-5`), `node.py` (inline/shadow wiring), `schema.py` (frozen verdict contract) |
-| `obsvagent/monitoring/` | `workflows.py` (frozen enterprise transition specs), `guard.py` (step/cycle/cost/wall-clock limits + conformance check) |
+| `obsvagent/checker/` | `tier1.py` (lexical grounding; sends changed figures and flipped negation to the judge), `judge.py` (Tier-2 LLM judge, pinned to `claude-haiku-4-5`), `node.py` (inline/shadow wiring), `schema.py` (frozen verdict contract) |
+| `obsvagent/monitoring/` | `workflows.py` (frozen enterprise transition specs), `guard.py` (step/cycle/cost/wall-clock limits + conformance check; set `run_complete=True` for the last call) |
 | `obsvagent/alerting/` | `baselines.py`, `evaluators.py` (8 signal functions), `drift.py` (PSI/KL), `dispatch.py` (debounced `Dispatcher`), `model.py` (frozen signal catalog) |
 | `obsvagent/ledger.py` | `AuditRecord`, JCS canonicalization, SHA-256 hash chain, `verify_chain` |
-| `obsvagent/ledger_writer.py` | `PostgresLedgerWriter` — fail-closed, Postgres-advisory-lock-serialized appends |
+| `obsvagent/ledger_writer.py` | `PostgresLedgerWriter` — fail-closed, Postgres-advisory-lock-serialized appends, normalized before hashing |
 | `obsvagent/db/` | Migrations, DAOs (`EventDAO`/`TraceDAO`/`PayloadDAO`/`AuditDAO`/`ReviewQueueDAO`), `PostgresEventWriter`, `PostgresAuditQueueWriter`, retention job |
 | `obsvagent/api/main.py` | FastAPI read endpoints + the review-decision write endpoint |
-| `obsvagent/cli/verify_ledger.py` | `verify-ledger` console command |
+| `obsvagent/cli/verify_ledger.py` | `verify-ledger` console command, with `--expect-head` / `--min-records` to detect deleted records |
 | `web/` | Next.js 15 UI: trace list, reasoning-path graph, Audit Review Queue |
 | `docker/` | Shared Tempo + Prometheus + Grafana compose stack |
-| `eval/` | Curated Checker eval set (6 cases, all four grounding categories) |
+| `eval/` | Curated Checker eval set (8 cases, all four grounding categories) |
 | `scripts/` | `apply_migrations.py`, `bench_middleware.py`, `run_retention.py` |
 
 `interfaces.py` pins the Protocol every pluggable component implements
@@ -154,6 +154,8 @@ hash, and the decision — all folded into a SHA-256 hash chain. `verify-ledger
 --project treasury_orchestrator` re-walks the chain; any historical edit
 (even by a compromised superuser — proven against a real tampered row in
 testing) is detected and reported with the specific broken record id.
+Deleting the newest records leaves a valid, shorter chain, so that needs `--expect-head` with a head
+hash kept outside the database.
 
 **Catch a LangGraph agent stuck in a loop, or skipping a required approval.**
 `monitoring/guard.py` tracks `(node, domain_state_hash)` visit counts —
@@ -188,20 +190,33 @@ weird output.
   pass, admins included — no bypass, see `docs/BRANCH_PROTECTION.md`).
 - **CI:** `test` (pytest/ruff/mypy) and `web` (Next.js build) jobs, both
   green; a **nightly ledger integrity check** (`verify-ledger` against
-  `treasury_orchestrator` and `riskguard_assessment`) runs at 09:00 UTC —
+  `treasury_orchestrator` and `riskguard_assessment`) is set for 09:00 UTC, but **GitHub has
+  disabled it for repository inactivity; the last run was 2026-09-21**. It was
   confirmed working via a manual `workflow_dispatch` run (both currently
   report "no audit records found", which is correct: nothing has written
   to either ledger yet — see §7).
 - **Neon Postgres:** schema `obsv` fully migrated (6 migrations), roles
   `obsv_app`/`obsv_retention` provisioned with the grant model verified
   live (not mocked) in `tests/integration/`.
-- **130/130 tests passing** (105 offline + 25 live-Neon integration), ruff
+- **At the July 2026 build, 130/130 tests passed** (105 offline + 25 live-Neon integration), ruff
   clean, mypy clean across 37 Python source files. Next.js: clean
   `tsc --noEmit`, clean `next build`.
 
 ---
 
 ## 7. What's NOT done yet (be honest about these before relying on it)
+
+**The RiskGuard workflow spec does not match RiskGuard.** `RISKGUARD_ASSESSMENT`
+expects the nodes `ingest`, `retrieve`, `assess`, `checker` and `report`. The real
+graph has `retrieve_context`, `plan_remediation`, `compliance_check`, `human_review`,
+`finalize` and `escalate`. Skipped-approval detection cannot work for RiskGuard until
+the spec is changed. It is a frozen contract, so that needs a decision first.
+
+**The review queue is not limited by tenant.** The trace endpoints filter by the
+tenant header. The queue and decision endpoints do not read it, so any key holder
+can see and decide every tenant's items.
+
+**`traced_node` supports synchronous nodes only.**
 
 **No real app is wired up yet.** Every test and demo run so far has used
 synthetic/scripted data (fake judges, fake LLM responses, manually
@@ -246,7 +261,7 @@ hit-ratio series yet.
 
 **Retention has no scheduler.** `scripts/run_retention.py` (tombstoning
 expired `obsv_payloads`) is a manual script — there's no cron/GitHub Action
-calling it on an interval yet, unlike `verify-ledger` which does have one.
+calling it on an interval yet.
 
 **Auth on both the API and the UI is an explicit placeholder.**
 `api/main.py`: a single shared `X-API-Key` (disabled entirely if

@@ -122,6 +122,27 @@ def test_legal_treasury_path_is_clean():
     assert evaluate(ctx, node="execute", domain_state={}) == []
 
 
+def test_every_step_of_a_legal_run_is_clean():
+    """The guard runs after each node, so an unfinished legal run must not
+    raise the CRITICAL deviation flag."""
+    path = ["intake", "treasury_route", "risk_check", "approval", "execute"]
+    for i in range(1, len(path) + 1):
+        ctx = GuardContext(
+            node_path=path[:i], started_at=time.time(), cost_usd=0.0,
+            tracker=NodeCycleTracker(), spec=TREASURY_ORCHESTRATOR,
+        )
+        assert evaluate(ctx, node=path[i - 1], domain_state={}) == [], path[:i]
+
+
+def test_run_that_ends_early_is_flagged_once_complete():
+    ctx = GuardContext(
+        node_path=["intake", "treasury_route"], started_at=time.time(), cost_usd=0.0,
+        tracker=NodeCycleTracker(), spec=TREASURY_ORCHESTRATOR, run_complete=True,
+    )
+    violations = evaluate(ctx, node="treasury_route", domain_state={})
+    assert [v.flag for v in violations] == [Flag.ENTERPRISE_LOGIC_DEVIATION]
+
+
 def test_enforce_raises_on_first_violation():
     ctx = GuardContext(
         node_path=["a"] * 999,

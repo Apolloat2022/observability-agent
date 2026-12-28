@@ -7,12 +7,25 @@
 # for billing — they are seeds, not a source of truth.
 
 anthropic:
+  # Checked 2026-12-27 against platform.claude.com/docs/en/about-claude/pricing.
+  # The three original seeds (opus-4-8, sonnet-5, haiku-4-5) were wrong and were
+  # corrected in place: they were never real prices, so there is no history to keep.
+  # Amazon Bedrock sets its own prices, and its regional endpoints cost more.
+  claude-opus-5-6:
+    - { effective_date: "2026-01-01", input: 4.00, output: 20.00, cache_read: 0.20 }
   claude-opus-4-8:
-    - { effective_date: "2026-01-01", input: 15.00, output: 75.00, cache_read: 1.50 }
+    - { effective_date: "2026-01-01", input: 5.00, output: 25.00, cache_read: 0.50 }
+  claude-sonnet-5-6:
+    - { effective_date: "2026-01-01", input: 2.00, output: 10.00, cache_read: 0.10 }
   claude-sonnet-5:
+    - { effective_date: "2026-01-01", input: 2.00, output: 10.00, cache_read: 0.20 }
+  claude-sonnet-4-5:
     - { effective_date: "2026-01-01", input: 3.00, output: 15.00, cache_read: 0.30 }
+  # Prompts up to 100k tokens. Longer ones cost 5x, which this table cannot express.
+  claude-haiku-5-5:
+    - { effective_date: "2026-01-01", input: 0.10, output: 0.50, cache_read: 0.01 }
   claude-haiku-4-5:
-    - { effective_date: "2026-01-01", input: 0.80, output: 4.00, cache_read: 0.08 }
+    - { effective_date: "2026-01-01", input: 1.00, output: 5.00, cache_read: 0.10 }
 
 google:
   gemini-flash:

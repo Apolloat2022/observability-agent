@@ -19,6 +19,7 @@ filtering every query by it.
 from __future__ import annotations
 
 import os
+import secrets
 from typing import Any, Literal
 
 import psycopg
@@ -50,7 +51,8 @@ def require_api_key(x_api_key: str | None = Header(default=None)) -> None:
     expected = os.environ.get("OBSV_API_KEY")
     if expected is None:
         return  # auth disabled -- dev mode only, see module docstring
-    if x_api_key != expected:
+    # Bytes, because compare_digest raises on a non-ASCII str and the header is caller-supplied.
+    if x_api_key is None or not secrets.compare_digest(x_api_key.encode(), expected.encode()):
         raise HTTPException(status_code=401, detail="invalid or missing X-API-Key")
 
 

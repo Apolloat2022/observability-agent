@@ -18,6 +18,8 @@ insert order.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import psycopg
 
 from .db.dao import AuditDAO
@@ -28,6 +30,21 @@ from .ledger import GENESIS_CHAIN_HASH, AuditRecord, seal
 class LedgerAppendError(RuntimeError):
     """Raised on any failure to append. Callers MUST treat this as
     fail-closed: the underlying decision must not ship."""
+
+
+def normalize_for_storage(record: AuditRecord) -> AuditRecord:
+    """Put fields into the exact form Postgres hands back, BEFORE hashing.
+
+    verify-ledger re-hashes what it reads. `...Z` comes back as `...+00:00` and
+    an integer score comes back as a float, so sealing the caller's raw form
+    would make an untouched record look tampered with. The hash formula itself
+    is unchanged."""
+    ts = datetime.fromisoformat(record.timestamp)
+    if ts.tzinfo is None:
+        raise ValueError(f"timestamp {record.timestamp!r} has no UTC offset")
+    record.timestamp = ts.astimezone(timezone.utc).isoformat()
+    record.context_scores = [float(s) for s in record.context_scores]
+    return record
 
 
 class PostgresLedgerWriter:
@@ -55,6 +72,7 @@ class PostgresLedgerWriter:
         id-order-equals-chain-order guarantee to hold across concurrent
         appenders."""
         try:
+            normalize_for_storage(record)
             with psycopg.connect(self._dsn) as conn:
                 with conn.cursor() as cur:
                     cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (record.project,))

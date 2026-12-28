@@ -15,6 +15,9 @@ reference (Prompt Caching / Verifying Cache Hits section):
                                              exists but is a write, not a
                                              billable-as-cached read — not
                                              counted as `cached_tokens` here)
+  Anthropic's input_tokens EXCLUDES both cache fields, unlike the other
+  providers, so the reader adds them back. Cache writes are then costed at the
+  base input rate, which understates them (the real rate is 1.25x or 2x).
   response.model                            (the model that actually served
                                              the request — may differ from
                                              the requested alias)
@@ -39,11 +42,13 @@ No cached-token concept for Groq; `cached_tokens` is always 0.
 """
 from __future__ import annotations
 
+import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from .cost import default_calculator
+from .cost import UnknownPricingError, default_calculator
 from .interfaces import EventSink
 from .otel import (
     GEN_AI_REQUEST_MODEL,
@@ -57,10 +62,14 @@ from .otel import (
 )
 from .schema import Telemetry
 
+logger = logging.getLogger(__name__)
+
+_DATE_SUFFIX = re.compile(r"-\d{8}$")
+
 
 @dataclass(frozen=True)
 class UsageReading:
-    input_tokens: int
+    input_tokens: int  # ALL prompt tokens, cached ones included
     output_tokens: int
     cached_tokens: int
     response_model: str
@@ -68,10 +77,12 @@ class UsageReading:
 
 def _read_anthropic_usage(response: Any, requested_model: str) -> UsageReading:
     usage = response.usage
+    cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
+    cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
     return UsageReading(
-        input_tokens=usage.input_tokens,
+        input_tokens=usage.input_tokens + cache_read + cache_write,
         output_tokens=usage.output_tokens,
-        cached_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
+        cached_tokens=cache_read,
         response_model=getattr(response, "model", requested_model),
     )
 
@@ -129,6 +140,25 @@ class LLMGateway:
         self._sink = sink
         self._cost = default_calculator()
 
+    def _price(self, provider: str, requested_model: str, usage: UsageReading) -> float:
+        """Cost of a call that has already been made and paid for, so a gap in
+        pricing.yaml must not raise: that would throw the response away. Tries
+        the served id, that id without its date suffix, then the requested id."""
+        candidates = (usage.response_model, _DATE_SUFFIX.sub("", usage.response_model), requested_model)
+        for model in candidates:
+            try:
+                return self._cost.cost_usd(
+                    provider=provider,
+                    model=model,
+                    input_tokens=usage.input_tokens,
+                    output_tokens=usage.output_tokens,
+                    cached_tokens=usage.cached_tokens,
+                )
+            except UnknownPricingError:
+                continue
+        logger.warning("no pricing for %s/%s; recording cost as 0", provider, usage.response_model)
+        return 0.0
+
     def call(self, *, provider: str, model: str, request: Callable[[], Any]) -> tuple[Any, Telemetry]:
         if provider not in PROVIDERS:
             raise UnknownProviderError(f"unknown provider {provider!r}, expected one of {PROVIDERS}")
@@ -140,13 +170,7 @@ class LLMGateway:
         latency_ms = (time.perf_counter() - start_perf) * 1000
 
         usage = reader(response, model)
-        cost_usd = self._cost.cost_usd(
-            provider=provider,
-            model=usage.response_model,
-            input_tokens=usage.input_tokens,
-            output_tokens=usage.output_tokens,
-            cached_tokens=usage.cached_tokens,
-        )
+        cost_usd = self._price(provider, model, usage)
 
         telemetry: Telemetry = {
             "model_versions": [usage.response_model],

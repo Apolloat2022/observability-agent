@@ -78,8 +78,23 @@ class PostgresEventWriter:
         # a partition that doesn't cover that row (CheckViolation).
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         rows = [self._to_row(e) for e in batch]
-        await asyncio.to_thread(self._write_sync, today, rows)
+        try:
+            await asyncio.to_thread(self._write_sync, today, rows)
+        except psycopg.OperationalError:
+            self._requeue(batch)  # database unreachable: keep the events for the next drain
+            raise
+        except Exception:
+            # The data was rejected. Retrying would fail forever and block newer events.
+            self._dropped += len(batch)
+            raise
         return len(batch)
+
+    def _requeue(self, batch: list[dict[str, Any]]) -> None:
+        """Put a failed batch back in front, dropping the oldest if it no longer fits."""
+        room = (self._buffer.maxlen or 0) - len(self._buffer)
+        kept = batch[-room:] if room > 0 else []
+        self._dropped += len(batch) - len(kept)
+        self._buffer.extendleft(reversed(kept))
 
     def _write_sync(self, today: str, rows: list[tuple]) -> None:
         """Runs inside asyncio.to_thread's worker thread -- see module
