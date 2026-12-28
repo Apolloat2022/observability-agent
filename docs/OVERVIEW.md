@@ -190,11 +190,12 @@ weird output.
   pass, admins included — no bypass, see `docs/BRANCH_PROTECTION.md`).
 - **CI:** `test` (pytest/ruff/mypy) and `web` (Next.js build) jobs, both
   green; a **nightly ledger integrity check** (`verify-ledger` against
-  `treasury_orchestrator` and `riskguard_assessment`) is set for 09:00 UTC, but **GitHub has
-  disabled it for repository inactivity; the last run was 2026-09-21**. It was
-  confirmed working via a manual `workflow_dispatch` run (both currently
-  report "no audit records found", which is correct: nothing has written
-  to either ledger yet — see §7).
+  `treasury_orchestrator` and `riskguard_assessment`) runs at 09:00 UTC. GitHub had disabled it for
+  repository inactivity (last run 2026-09-21); it was re-enabled on 2026-12-28 and
+  a manual run passed. Both projects report "no audit records found", which is
+  correct: nothing has written to either ledger yet — see §7. **GitHub disables
+  scheduled workflows in public repos after 60 days without repository activity,
+  so check that it is still enabled if the repo goes quiet.**
 - **Neon Postgres:** schema `obsv` fully migrated (6 migrations), roles
   `obsv_app`/`obsv_retention` provisioned with the grant model verified
   live (not mocked) in `tests/integration/`.
