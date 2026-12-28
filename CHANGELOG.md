@@ -32,6 +32,11 @@ attribute names, alert taxonomy, and the ledger's canonical form and hash formul
   a failing sink does not block the others, and events are kept while the database is unreachable.
 - **API: the key comparison takes constant time.**
 
+### Tooling
+
+- The ruff rule set is now written in `pyproject.toml`. A newer ruff enabled more rules by default and
+  failed CI, mostly on code that had not changed.
+
 ### Added
 
 - `verify-ledger --expect-head HASH` and `--min-records N`. A hash chain cannot show that its newest
