@@ -98,3 +98,30 @@ def test_ambiguous_band_left_partial_for_judge():
     )
     assert verdicts[0].grounding is Grounding.PARTIAL
     assert verdicts[0].tier == 1
+
+
+_RESERVE = "The treasury holds 3 million USDC in reserve."
+
+
+def _ground(answer: str, chunk: str):
+    return Tier1GroundingChecker().check(answer=answer, retrieved={1: chunk}, thresholds=Thresholds())[0]
+
+
+def test_changed_figure_goes_to_the_judge_despite_high_overlap():
+    verdict = _ground("The treasury holds 5 million USDC in reserve [1].", _RESERVE)
+    assert verdict.score >= Thresholds().tau_high  # overlap alone would have passed it
+    assert verdict.grounding is Grounding.PARTIAL
+    assert "5" in verdict.rationale
+
+
+def test_flipped_negation_goes_to_the_judge_despite_high_overlap():
+    verdict = _ground("The treasury does not hold 3 million USDC in reserve [1].",
+                      "The treasury does hold 3 million USDC in reserve.")
+    assert verdict.score >= Thresholds().tau_high
+    assert verdict.grounding is Grounding.PARTIAL
+
+
+def test_thousands_separators_do_not_count_as_a_different_figure():
+    verdict = _ground("The treasury holds 3,000,000 USDC in reserve [1].",
+                      "The treasury holds 3000000 USDC in reserve.")
+    assert "figures" not in verdict.rationale

@@ -13,6 +13,7 @@ acceptable; request failure is not.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections import deque
 from typing import Any
@@ -21,6 +22,8 @@ from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExport
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_MAXLEN = 10_000
 _SPAN_NAME_KEY = "_span_name"
@@ -101,9 +104,17 @@ class FanOutSink:
             s.emit(dict(event))  # each sink may mutate/pop keys during drain
 
     async def drain(self) -> int:
+        """Drains every sink even if one fails, then re-raises the first error."""
         total = 0
+        first_error: Exception | None = None
         for s in self._sinks:
-            total += await s.drain()
+            try:
+                total += await s.drain()
+            except Exception as exc:
+                logger.warning("drain failed for %s: %s", type(s).__name__, exc)
+                first_error = first_error or exc
+        if first_error is not None:
+            raise first_error
         return total
 
 
@@ -116,7 +127,16 @@ async def run_drain_loop(
     Accepts any EventSink-shaped object (RingBufferSink, PostgresEventWriter,
     FanOutSink, ...) -- typed as `Any` rather than the Protocol to avoid an
     import cycle with interfaces.py, which itself references sink-shaped types."""
+
+    async def drain_once() -> None:
+        # Nothing awaits this task while the app runs, so an escaping exception
+        # would end telemetry for the life of the process without a trace.
+        try:
+            await sink.drain()
+        except Exception:
+            logger.exception("telemetry drain failed; will retry on the next interval")
+
     while stop is None or not stop.is_set():
-        await sink.drain()
+        await drain_once()
         await asyncio.sleep(interval_s)
-    await sink.drain()  # final flush
+    await drain_once()  # final flush

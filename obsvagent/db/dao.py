@@ -7,6 +7,7 @@ connection.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timezone
 from typing import Any
 
 import psycopg
@@ -184,7 +185,10 @@ class AuditDAO:
             records = []
             for row in cur.fetchall():
                 d = dict(zip(_AUDIT_COLUMNS, row))
-                d["timestamp"] = d.pop("logical_timestamp").isoformat()
+                d["timestamp"] = (
+                    # The driver returns the session time zone; the hash was taken in UTC.
+                    d.pop("logical_timestamp").astimezone(timezone.utc).isoformat()
+                )
                 records.append(AuditRecord(**d))
             return records
 

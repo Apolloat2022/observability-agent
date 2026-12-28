@@ -35,8 +35,14 @@ class ConformanceResult:
     violations: list[str] = field(default_factory=list)
 
 
-def check_conformance(spec: WorkflowSpec, node_path: list[str]) -> ConformanceResult:
-    """Validate an executed node_path against a workflow spec."""
+def check_conformance(
+    spec: WorkflowSpec, node_path: list[str], *, in_flight: bool = False
+) -> ConformanceResult:
+    """Validate an executed node_path against a workflow spec.
+
+    `in_flight=True` is for checks made between nodes: a run that has not
+    finished is allowed to sit on a non-terminal node. Every other rule applies
+    either way. Call with the default once the run has ended."""
     violations: list[str] = []
 
     if node_path and node_path[0] not in spec.entry_nodes:
@@ -60,8 +66,7 @@ def check_conformance(spec: WorkflowSpec, node_path: list[str]) -> ConformanceRe
                 violations.append(f"illegal transition: {edge[0]!r} -> {edge[1]!r}")
         seen.add(node)
 
-    if node_path and node_path[-1] not in spec.terminal_nodes:
-        # Not fatal on its own (run may be mid-flight); flag for review.
+    if not in_flight and node_path and node_path[-1] not in spec.terminal_nodes:
         violations.append(f"ended on non-terminal node: {node_path[-1]!r}")
 
     return ConformanceResult(ok=not violations, violations=violations)

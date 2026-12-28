@@ -47,6 +47,27 @@ def extract_citations(claim: str) -> list[int]:
     return ids
 
 
+# Word overlap barely moves when a figure or a "not" changes, yet either one
+# reverses the meaning. These two checks veto a Tier-1 SUPPORTED.
+_NUMBER = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
+_NEGATION = re.compile(r"\b(?:not|no|never|cannot|without|neither|nor|none)\b|n['\u2019]t\b", re.IGNORECASE)
+
+
+def _numbers(text: str) -> set[str]:
+    return {n.replace(",", "") for n in _NUMBER.findall(_CITATION_MARKER.sub("", text))}
+
+
+def support_objection(claim: str, best_chunk: str, cited_chunks: list[str]) -> str | None:
+    """Why a high-overlap claim still needs the judge, or None if it does not."""
+    known: set[str] = set().union(*(_numbers(c) for c in cited_chunks))
+    missing = sorted(_numbers(claim) - known)
+    if missing:
+        return f"figures not in the cited source: {', '.join(missing)}"
+    if bool(_NEGATION.search(claim)) != bool(_NEGATION.search(best_chunk)):
+        return "claim and source differ in negation"
+    return None
+
+
 def _tokenize(text: str) -> list[str]:
     return _WORD.findall(text.lower())
 
@@ -108,15 +129,21 @@ class Tier1GroundingChecker:
                 )
                 continue
 
-            score = max(self._similarity_fn(claim, retrieved[c]) for c in cited)
+            score, best = max((self._similarity_fn(claim, retrieved[c]), c) for c in cited)
+            rationale = ""
 
             if needs_judge(score, thresholds):
                 grounding = Grounding.PARTIAL  # ambiguous -> Tier-2 judge resolves
             elif score >= thresholds.tau_high:
-                grounding = Grounding.SUPPORTED
+                objection = support_objection(claim, retrieved[best], [retrieved[c] for c in cited])
+                if objection is None:
+                    grounding = Grounding.SUPPORTED
+                else:
+                    grounding = Grounding.PARTIAL  # Tier-2 judge resolves
+                    rationale = objection
             else:
                 grounding = Grounding.UNSUPPORTED
 
-            verdicts.append(ClaimVerdict(claim, cited, grounding, score, tier=1))
+            verdicts.append(ClaimVerdict(claim, cited, grounding, score, tier=1, rationale=rationale))
 
         return verdicts

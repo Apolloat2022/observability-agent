@@ -73,6 +73,20 @@ CASES: list[EvalCase] = [
         },
         expected=Grounding.SUPPORTED,
     ),
+    EvalCase(
+        name="contradicted_changed_figure",
+        category="contradicted",
+        claim="The treasury holds 5 million USDC in reserve [1].",
+        retrieved={1: "The treasury holds 3 million USDC in reserve."},
+        expected=Grounding.CONTRADICTED,
+    ),
+    EvalCase(
+        name="contradicted_flipped_negation",
+        category="contradicted",
+        claim="The treasury does not hold 3 million USDC in reserve [1].",
+        retrieved={1: "The treasury does hold 3 million USDC in reserve."},
+        expected=Grounding.CONTRADICTED,
+    ),
 ]
 
 # Fake Tier-2 judge answers, keyed by claim text -- for cases whose Tier-1
@@ -81,6 +95,12 @@ CASES: list[EvalCase] = [
 # don't need an entry here; the eval runner asserts which path each case
 # actually took.
 JUDGE_ANSWERS: dict[str, tuple[Grounding, str]] = {
+    "The treasury holds 5 million USDC in reserve [1].": (
+        Grounding.CONTRADICTED, "Source says 3 million, not 5 million.",
+    ),
+    "The treasury does not hold 3 million USDC in reserve [1].": (
+        Grounding.CONTRADICTED, "Source says the treasury does hold it.",
+    ),
     "The vendor confirmed the shipment will arrive within two business days [1].": (
         Grounding.CONTRADICTED,
         "Source states the shipment 'has been delayed indefinitely and will not arrive as scheduled', "

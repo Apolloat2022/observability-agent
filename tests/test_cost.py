@@ -43,7 +43,7 @@ def test_cached_tokens_billed_at_cache_rate_not_input_rate():
         output_tokens=0,
         cached_tokens=500_000,
     )
-    assert half_cached < full_input  # cache_read (1.50) << input (15.00)
+    assert half_cached < full_input  # cache_read << input
 
 
 def test_unknown_model_raises():
